@@ -1,0 +1,7 @@
+{
+  "name": "busan-cinema-center-3d",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "부산 영화의전당 (Busan Cinema Center · BIFF 야외극장) 독립 3D 웹 앱"
+}

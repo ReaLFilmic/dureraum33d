@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>영화의전당 3D · BUSAN CINEMA CENTER</title>
+<meta name="theme-color" content="#050811">
+<script type="importmap">
+{
+  "imports": {
+    "three": "/watchroom/vendor/three/build/three.module.js",
+    "three/addons/": "/watchroom/vendor/three/examples/jsm/"
+  }
+}
+</script>
+<link rel="modulepreload" href="/watchroom/vendor/three/build/three.module.js">
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#050811;color:#f5f5f7;font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;user-select:none}
+  #cv{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+  #cv:active{cursor:grabbing}
+  .hud-top{position:fixed;top:0;left:0;right:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;pointer-events:none;background:linear-gradient(180deg,rgba(4,7,14,.78) 0%,rgba(4,7,14,0) 100%)}
+  .brand{display:flex;flex-direction:column;gap:2px;pointer-events:auto}
+  .brand b{font-size:14px;font-weight:800;letter-spacing:-.02em;color:#fff}
+  .brand span{font-size:11px;color:rgba(255,255,255,.62);letter-spacing:.04em}
+  .btns{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;pointer-events:auto}
+  .btn{height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(255,255,255,.16);background:rgba(12,15,24,.76);color:#f5f5f7;font:600 12px/1 inherit;cursor:pointer;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);transition:background .15s,border-color .15s;white-space:nowrap}
+  .btn:hover{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.36)}
+  .btn.on{background:#fff;color:#080a10;border-color:#fff}
+  .hud-bot{position:fixed;left:16px;right:16px;bottom:14px;z-index:20;display:flex;align-items:flex-end;justify-content:space-between;gap:12px;pointer-events:none}
+  .hint{padding:7px 12px;border-radius:10px;background:rgba(10,13,22,.72);border:1px solid rgba(255,255,255,.12);font-size:11.5px;color:rgba(255,255,255,.78);backdrop-filter:blur(8px);pointer-events:auto}
+  .vidbar{display:flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;background:rgba(10,13,22,.82);border:1px solid rgba(255,255,255,.14);backdrop-filter:blur(8px);pointer-events:auto}
+  .vidbar[hidden]{display:none}
+  .joy{position:fixed;left:18px;bottom:22px;z-index:25;width:112px;height:112px;border-radius:50%;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.22);backdrop-filter:blur(6px);touch-action:none;display:none}
+  .joy-knob{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(255,255,255,.82);box-shadow:0 4px 16px rgba(0,0,0,.4);pointer-events:none}
+  @media (hover:none) and (pointer:coarse),(max-width:760px){
+    .hud-top{padding:10px 10px;align-items:flex-start}
+    .brand span{display:none}
+    .btns{gap:4px}
+    .btn{height:30px;padding:0 10px;font-size:11.5px}
+    .hint{display:none}
+    .joy{display:block}
+    .hud-bot{justify-content:flex-end;bottom:24px}
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<header class="hud-top">
+  <div class="brand">
+    <b>영화의전당 3D</b>
+    <span>BUSAN CINEMA CENTER · BIFF OUTDOOR THEATER</span>
+  </div>
+  <div class="btns">
+    <button type="button" class="btn" data-tp="theater">야외극장</button>
+    <button type="button" class="btn" data-tp="plaza">두레라움 광장</button>
+    <button type="button" class="btn" data-tp="esc">에스컬레이터</button>
+    <button type="button" class="btn" data-tp="poster">포스터 게시판</button>
+    <button type="button" class="btn" id="btnTime">BIFF 야경</button>
+    <button type="button" class="btn" id="btnVideo">영상 재생</button>
+    <input type="file" id="vidFile" accept="video/*" hidden>
+  </div>
+</header>
+
+<div class="joy" id="joy" aria-label="이동 조이스틱"><div class="joy-knob" id="joyKnob"></div></div>
+
+<footer class="hud-bot">
+  <div class="hint">WASD / 방향키 이동 · Shift 달리기 · Space 점프 · 마우스 드래그 시점 회전 · 계단·에스컬레이터 보행 가능</div>
+  <div class="vidbar" id="vidBar" hidden>
+    <button type="button" class="btn" id="btnPlayPause">일시정지</button>
+    <button type="button" class="btn" id="btnMute">음소거</button>
+    <button type="button" class="btn" id="btnStopVid">종료</button>
+  </div>
+</footer>
+
+<script type="module" src="/bcc_app.js"></script>
+</body>
+</html>
