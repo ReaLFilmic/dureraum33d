@@ -70,6 +70,8 @@ class BccStandaloneViewer {
     this.baseCamY = this._bccFootY + EYE_STAND;
     this.keys = new Set();
     this.joy = { x: 0, y: 0 };
+    this.mobSprint = false;
+    this.fpsLook = false;
 
     // arch_bcc.js 설치 및 실행
     this._buildBccArchitecture();
@@ -200,18 +202,46 @@ class BccStandaloneViewer {
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
 
-    // 마우스 드래그 & 터치 시점 회전
-    let dragging = false, lastX = 0, lastY = 0, activePid = -1;
+    // 마우스 더블클릭 → FPS 자유 시점(Pointer Lock) 전환 + ESC/더블클릭 해제
     const cv = this.canvas;
+    const syncPointerLock = () => {
+      const locked = (document.pointerLockElement === cv);
+      if (this.fpsLook !== locked) {
+        this.fpsLook = locked;
+        document.body.classList.toggle("fps-look", locked);
+        showToast(locked ? "마우스 자유 시점 켜짐 (ESC 또는 더블클릭으로 해제)" : "마우스 자유 시점 해제");
+      }
+    };
+    document.addEventListener("pointerlockchange", syncPointerLock);
+    cv.addEventListener("dblclick", (e) => {
+      if (this.isMobile) return;
+      e.preventDefault();
+      if (document.pointerLockElement === cv) {
+        try { document.exitPointerLock(); } catch (err) {}
+      } else if (cv.requestPointerLock) {
+        try { cv.requestPointerLock(); } catch (err) {}
+      }
+    });
+    document.addEventListener("mousemove", (e) => {
+      if (document.pointerLockElement !== cv) return;
+      const mx = clamp(e.movementX || 0, -160, 160);
+      const my = clamp(e.movementY || 0, -160, 160);
+      this.me.yaw -= mx * 0.0024;
+      this.me.pitch = clamp(this.me.pitch - my * 0.0024, -1.28, 1.32);
+    });
+
+    // 마우스 드래그 & 터치 시점 회전 (멀티터치: 좌측 조이스틱 + 우측 시점 회전 동시 가능)
+    let dragging = false, lastX = 0, lastY = 0, activePid = -1;
     cv.addEventListener("pointerdown", (e) => {
+      if (document.pointerLockElement === cv) return;
       dragging = true; activePid = e.pointerId; lastX = e.clientX; lastY = e.clientY;
       try { cv.setPointerCapture(e.pointerId); } catch (err) {}
     });
     cv.addEventListener("pointermove", (e) => {
-      if (!dragging || e.pointerId !== activePid) return;
+      if (!dragging || e.pointerId !== activePid || document.pointerLockElement === cv) return;
       const dx = e.clientX - lastX, dy = e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
-      const sens = this.isMobile ? 0.0046 : 0.0032;
+      const sens = (e.pointerType === "touch" || this.isMobile) ? 0.0052 : 0.0032;
       this.me.yaw -= dx * sens;
       this.me.pitch = clamp(this.me.pitch - dy * sens, -1.28, 1.32);
     });
@@ -219,12 +249,12 @@ class BccStandaloneViewer {
     cv.addEventListener("pointerup", endDrag);
     cv.addEventListener("pointercancel", endDrag);
 
-    // 모바일 좌측 조이스틱
+    // 모바일 가상 조이스틱 + 우측 점프/달리기 버튼
     const joy = document.getElementById("joy");
     const knob = document.getElementById("joyKnob");
     if (joy && knob) {
       let jPid = -1, cx = 0, cy = 0;
-      const maxR = 38;
+      const maxR = 42;
       const upd = (px, py) => {
         let dx = px - cx, dy = py - cy;
         const d = Math.hypot(dx, dy);
@@ -235,19 +265,38 @@ class BccStandaloneViewer {
       };
       joy.addEventListener("pointerdown", (e) => {
         e.stopPropagation();
+        e.preventDefault();
         jPid = e.pointerId;
         const r = joy.getBoundingClientRect();
         cx = r.left + r.width * 0.5; cy = r.top + r.height * 0.5;
         try { joy.setPointerCapture(e.pointerId); } catch (err) {}
         upd(e.clientX, e.clientY);
       });
-      joy.addEventListener("pointermove", (e) => { if (e.pointerId === jPid) upd(e.clientX, e.clientY); });
+      joy.addEventListener("pointermove", (e) => {
+        if (e.pointerId === jPid) { e.preventDefault(); upd(e.clientX, e.clientY); }
+      });
       const endJ = (e) => {
         if (e.pointerId !== jPid) return;
         jPid = -1; this.joy.x = 0; this.joy.y = 0; knob.style.transform = "";
       };
       joy.addEventListener("pointerup", endJ);
       joy.addEventListener("pointercancel", endJ);
+    }
+
+    const btnMobJump = document.getElementById("btnMobJump");
+    if (btnMobJump) {
+      btnMobJump.addEventListener("pointerdown", (e) => {
+        e.stopPropagation(); e.preventDefault();
+        if (this.me.jy <= 0.01) this.me.vy = 6.2;
+      });
+    }
+    const btnMobSprint = document.getElementById("btnMobSprint");
+    if (btnMobSprint) {
+      btnMobSprint.addEventListener("pointerdown", (e) => {
+        e.stopPropagation(); e.preventDefault();
+        this.mobSprint = !this.mobSprint;
+        btnMobSprint.classList.toggle("on", this.mobSprint);
+      });
     }
   }
 
@@ -268,7 +317,7 @@ class BccStandaloneViewer {
     const len = Math.hypot(fx, sx);
     if (len > 0.05) {
       if (len > 1) { fx /= len; sx /= len; }
-      const speed = k.has("shift") ? 18.0 : 8.5;
+      const speed = (k.has("shift") || this.mobSprint) ? 18.0 : 8.5;
       const sin = Math.sin(me.yaw), cos = Math.cos(me.yaw);
       me.x = clamp(me.x + (-sin * fx + cos * sx) * speed * dt, -108, 108);
       me.z = clamp(me.z + (-cos * fx - sin * sx) * speed * dt, -108, 108);
@@ -297,6 +346,16 @@ class BccStandaloneViewer {
   }
 }
 
+let _toastT = 0;
+function showToast(msg, ms = 2400) {
+  const el = document.getElementById("toast");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add("on");
+  clearTimeout(_toastT);
+  _toastT = setTimeout(() => el.classList.remove("on"), ms);
+}
+
 installBcc(BccStandaloneViewer, {
   _pbrLoader: new THREE.TextureLoader(),
   makeCanvasTex,
@@ -304,6 +363,19 @@ installBcc(BccStandaloneViewer, {
 });
 
 const app = new BccStandaloneViewer(document.getElementById("cv"));
+
+// 가상 조이스틱 토글 버튼 (모바일은 자동 표시, 태블릿/PC에서도 켜기 가능)
+const btnJoyToggle = document.getElementById("btnJoyToggle");
+if (btnJoyToggle) {
+  if (app.isMobile) {
+    document.body.classList.add("show-mctrl");
+    btnJoyToggle.classList.add("on");
+  }
+  btnJoyToggle.addEventListener("click", () => {
+    const on = document.body.classList.toggle("show-mctrl");
+    btnJoyToggle.classList.toggle("on", on);
+  });
+}
 
 // 상단 텔레포트 · 낮/밤 · 영상 재생 UI
 const TP = {
