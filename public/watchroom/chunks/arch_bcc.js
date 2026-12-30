@@ -664,7 +664,7 @@ export function install(Theater, ctx) {
       const pGeo = new THREE.PlaneGeometry(0.506, 0.766);
       const isDayNow = this.bccTime === "day";
       slotZs.forEach((cz, idx) => {
-        const tex = _pbrLoader.load(`/api/bcc-poster?slot=${idx}`);
+        const tex = _pbrLoader.load(`/api/watch/bcc-poster/${idx}`);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
         tex.anisotropy = aniso;
@@ -856,6 +856,7 @@ export function install(Theater, ctx) {
         });
         const seenMats = new Set();
         const walkMeshCandidates = [];
+        const bldMeshes = { bldex01: [], bldex03: [], bldex06: [] };
 
         sc.traverse((obj) => {
           if (obj.isLight) { obj.intensity = 0; obj.visible = false; return; }
@@ -877,6 +878,7 @@ export function install(Theater, ctx) {
             applyTriplanarUV(obj, 54.0, 50.0, true);
             obj.material = shinsegaeMat; // 남측: 신세계백화점 센텀시티점
             obj.frustumCulled = true;
+            bldMeshes.bldex01.push(obj);
             return;
           }
           if (/SM_bldex02/i.test(chain)) {
@@ -887,8 +889,9 @@ export function install(Theater, ctx) {
           }
           if (/SM_bldex03/i.test(chain)) {
             applyTriplanarUV(obj, 48.0, 124.0, true);
-            obj.material = knnMat;       // 동측 124m 타워: KNN 타워 (다이아그리드 + 화이트 포디움 + 빨간 KNN)
+            obj.material = knnMat;       // 동측 124m 타워: KNN 타워 (다이아그리드 + 화이트 포디움)
             obj.frustumCulled = true;
+            bldMeshes.bldex03.push(obj);
             return;
           }
           if (/SM_bldex04/i.test(chain)) {
@@ -907,6 +910,7 @@ export function install(Theater, ctx) {
             applyTriplanarUV(obj, 48.0, 31.0, true);
             obj.material = koficMat;     // 북서측: 영화진흥위원회 KOFIC · Library 영화전문자료실!
             obj.frustumCulled = true;
+            if (/SM_bldex06/i.test(chain)) bldMeshes.bldex06.push(obj);
             return;
           }
 
@@ -984,15 +988,100 @@ export function install(Theater, ctx) {
         modelWrap.add(buildChromeSculpture());
         modelWrap.add(buildKrNowShowingBoard());
 
-        // ★ 영화의전당을 정면으로 바라보는 3D 랜드마크 간판 (좌우 반전·모서리 잘림 0%!) ★
-        const addLandmarkSign = (text, opts) => {
+        // 월드 행렬 갱신 후 모든 보행 가능 메시(광장·계단 24개·브릿지·단차·트윈 에스컬레이터) 바운딩박스 인덱싱!
+        root.updateMatrixWorld(true);
+        const allWalk = walkMeshCandidates.concat(escWalkMeshes);
+        this._bccWalkEntries = allWalk.map((mesh) => ({
+          mesh,
+          box: new THREE.Box3().setFromObject(mesh),
+        }));
+        // 인덱싱 완료 직후 실제 보도·도로 높이에 맞춰 가로수 정밀 식재 (떠있음 0%!)
+        root.add(buildStreetTrees((x, z, y) => this.sampleBccGroundY(x, z, y)));
+
+        // ★ 실측 레이캐스트 밀착 간판 빌더 — 경사진/꺾인 실제 건물 외벽 표면·각도·폭을 직접 측정해 1mm도 뜨지 않게 부착! ★
+        const signRay = new THREE.Raycaster();
+        const signNrmMat = new THREE.Matrix3();
+        const mountSignOnBuilding = (meshes, text, opts) => {
+          if (!meshes || !meshes.length) return;
+          const bBox = new THREE.Box3();
+          meshes.forEach((m) => bBox.expandByObject(m));
+          const bCtr = bBox.getCenter(new THREE.Vector3());
+          const bH = Math.max(1, bBox.max.y - bBox.min.y);
+          const origBase = new THREE.Vector3(0, 0, 0);
+
+          // 원하는 높이 비율에서 시작해 실제로 넓고 평탄한 외벽이 나올 때까지 안전 탐색
+          const tryYs = opts.yList || [
+            bBox.min.y + bH * (opts.yFrac ?? 0.84),
+            bBox.min.y + bH * Math.max(0.25, (opts.yFrac ?? 0.84) - 0.10),
+            bBox.min.y + bH * Math.max(0.22, (opts.yFrac ?? 0.84) - 0.22),
+          ];
+          let placed = null;
+          for (const yTry of tryYs) {
+            origBase.set(0, yTry, 0);
+            const baseAng = Math.atan2(bCtr.x, bCtr.z);
+            let bestForY = null;
+            for (const dAng of [0, -0.10, 0.10, -0.22, 0.22, -0.34, 0.34]) {
+              const ang = baseAng + dAng;
+              const dir = new THREE.Vector3(Math.sin(ang), 0, Math.cos(ang));
+              signRay.set(origBase, dir);
+              signRay.near = 1; signRay.far = 420;
+              const hits = signRay.intersectObjects(meshes, false);
+              if (!hits.length) continue;
+              const hit = hits[0];
+              if (!hit.face) continue;
+              signNrmMat.getNormalMatrix(hit.object.matrixWorld);
+              const n = hit.face.normal.clone().applyMatrix3(signNrmMat);
+              n.y = 0;
+              if (n.lengthSq() < 0.04) continue;
+              n.normalize();
+              if (n.dot(dir) > 0) n.negate(); // 항상 영화의전당(바깥)을 향하도록 보장
+              if (-n.dot(dir) < 0.45) continue; // 지나치게 비스듬한 측면 벽 제외
+              const t = new THREE.Vector3(-n.z, 0, n.x); // 벽면 가로 탄젠트
+              const p0 = hit.point.clone();
+
+              // 벽면 좌(-t)·우(+t) 및 상·하 여백을 실제 레이캐스트로 측정해 모서리 넘침·허공 돌출 0% 차단!
+              const probeHit = (along, dy) => {
+                const ro = p0.clone().addScaledVector(t, along).addScaledVector(n, 6.0);
+                ro.y += dy;
+                signRay.set(ro, n.clone().negate());
+                signRay.near = 0.5; signRay.far = 8.5;
+                const hs = signRay.intersectObjects(meshes, false);
+                if (!hs.length || Math.abs(hs[0].distance - 6.0) > 0.28 || !hs[0].face) return false;
+                signNrmMat.getNormalMatrix(hs[0].object.matrixWorld);
+                const n2 = hs[0].face.normal.clone().applyMatrix3(signNrmMat);
+                n2.y = 0;
+                return n2.lengthSq() > 0.04 && Math.abs(n2.normalize().dot(n)) > 0.94;
+              };
+              const halfH = opts.h * 0.56;
+              if (!probeHit(0, halfH) || !probeHit(0, -halfH)) continue;
+
+              let leftSpan = 0, rightSpan = 0;
+              const maxProbe = opts.w * 0.75 + 6;
+              for (let s = 1.5; s <= maxProbe; s += 1.5) {
+                if (probeHit(-s, 0) && probeHit(-s, halfH) && probeHit(-s, -halfH)) leftSpan = s;
+                else break;
+              }
+              for (let s = 1.5; s <= maxProbe; s += 1.5) {
+                if (probeHit(s, 0) && probeHit(s, halfH) && probeHit(s, -halfH)) rightSpan = s;
+                else break;
+              }
+              const totalSpan = leftSpan + rightSpan;
+              if (totalSpan < Math.min(8.0, opts.w * 0.42)) continue;
+              if (!bestForY || totalSpan > bestForY.totalSpan) {
+                const fitW = Math.min(opts.w, totalSpan * 0.84);
+                const fitH = opts.h * (fitW / opts.w);
+                const midShift = (rightSpan - leftSpan) * 0.5;
+                const finalPos = p0.clone().addScaledVector(t, midShift).addScaledVector(n, 0.20);
+                bestForY = { totalSpan, pos: finalPos, rotY: Math.atan2(n.x, n.z), w: fitW, h: fitH };
+              }
+            }
+            if (bestForY) { placed = bestForY; break; }
+          }
+          if (!placed) return;
+
           const cw = opts.cw || 1024, ch = opts.ch || 192;
           const tex = makeCanvasTex(cw, (c, w, h) => {
             c.clearRect(0, 0, w, h);
-            if (opts.bg) {
-              c.fillStyle = opts.bg;
-              c.fillRect(0, 0, w, h);
-            }
             c.fillStyle = opts.color || "#ffffff";
             c.font = opts.font || "900 96px 'Archivo', 'Noto Sans KR', sans-serif";
             c.textAlign = "center"; c.textBaseline = "middle";
@@ -1005,50 +1094,40 @@ export function install(Theater, ctx) {
             map: tex, color: 0xffffff,
             emissive: new THREE.Color(opts.emColor || opts.color || "#ffffff"),
             emissiveMap: tex,
-            emissiveIntensity: isDayNow ? 0.14 : (opts.nightEm ?? 0.95),
-            transparent: !opts.bg, alphaTest: opts.bg ? 0 : 0.08,
+            emissiveIntensity: isDayNow ? 0.14 : (opts.nightEm ?? 0.90),
+            transparent: true, alphaTest: 0.08,
             roughness: 0.30, metalness: 0.18,
           });
-          const mesh = new THREE.Mesh(new THREE.PlaneGeometry(opts.w, opts.h), mat);
-          mesh.position.set(opts.x, opts.y, opts.z);
-          mesh.rotation.y = opts.rotY || 0;
+          const mesh = new THREE.Mesh(new THREE.PlaneGeometry(placed.w, placed.h), mat);
+          mesh.position.copy(placed.pos);
+          mesh.rotation.y = placed.rotY;
           root.add(mesh);
-          bccLedMats.push({ m: mat, nightEm: opts.nightEm ?? 0.95, dayEm: 0.14, isRoof: false });
+          bccLedMats.push({ m: mat, nightEm: opts.nightEm ?? 0.90, dayEm: 0.14, isRoof: false });
         };
 
-        // 1) 남측 신세계백화점 정면 간판 (SM_bldex01 북측 외벽 Z=122.2, 영화의전당을 향해 정방향: rotY = Math.PI)
-        addLandmarkSign("S H I N S E G A E   D E P A R T M E N T   S T O R E", {
-          w: 64, h: 6.0, x: -9.1, y: 43.2, z: 121.7, rotY: Math.PI,
+        // 1) 남측 신세계백화점 — 실제 외벽 각도·폭에 100% 밀착
+        mountSignOnBuilding(bldMeshes.bldex01, "S H I N S E G A E   D E P A R T M E N T   S T O R E", {
+          w: 52, h: 4.8, yFrac: 0.80,
           color: "#f2ece2", emColor: "#ffe4be", nightEm: 0.82,
           font: "700 44px 'Archivo', sans-serif", cw: 1536, ch: 160,
         });
-        // 2) 동측 KNN 타워 옥상 빨간 네온 로고 (SM_bldex03 서측 외벽 X=106.8, 정방향: rotY = -Math.PI/2)
-        addLandmarkSign("KNN", {
-          w: 22, h: 9.0, x: 106.2, y: 114.5, z: -29.0, rotY: -Math.PI / 2,
-          color: "#e6242e", emColor: "#ff3842", glow: "#ff2028", nightEm: 1.25,
+        // 2) 동측 KNN 타워 — 상부 평탄한 유리 외벽에 100% 밀착
+        mountSignOnBuilding(bldMeshes.bldex03, "KNN", {
+          w: 18, h: 7.4, yFrac: 0.84,
+          color: "#e6242e", emColor: "#ff3842", glow: "#ff2028", nightEm: 1.20,
           font: "900 132px 'Archivo', sans-serif", cw: 512, ch: 220,
         });
-        // 3) 북서측 영화진흥위원회 kofic (상부 타워 X=-54.5, Z=-128.3) & Library 영화전문자료실 (하부 포디움 X=-67.0, Z=-117.7)
-        addLandmarkSign("kofic  영화진흥위원회", {
-          w: 18, h: 2.8, x: -54.5, y: 30.4, z: -127.8, rotY: 0,
-          color: "#7a3fb0", emColor: "#b87cff", nightEm: 0.85,
+        // 3) 북서측 영화진흥위원회 kofic (상부 외벽) & Library 영화전문자료실 (하부 포디움 외벽)
+        mountSignOnBuilding(bldMeshes.bldex06, "kofic  영화진흥위원회", {
+          w: 16, h: 2.5, yFrac: 0.84,
+          color: "#7a3fb0", emColor: "#b87cff", nightEm: 0.82,
           font: "900 68px 'Archivo', 'Noto Sans KR', sans-serif", cw: 1024, ch: 180,
         });
-        addLandmarkSign("Library  영화전문자료실", {
-          w: 22, h: 3.0, x: -67.0, y: 11.4, z: -117.2, rotY: 0,
+        mountSignOnBuilding(bldMeshes.bldex06, "Library  영화전문자료실", {
+          w: 18, h: 2.4, yList: [10.6, 9.2, 7.8],
           color: "#7a3fb0", emColor: "#c896ff", nightEm: 0.78,
           font: "800 64px 'Archivo', 'Noto Sans KR', sans-serif", cw: 1024, ch: 160,
         });
-
-        // 월드 행렬 갱신 후 모든 보행 가능 메시(광장·계단 24개·브릿지·단차·트윈 에스컬레이터) 바운딩박스 인덱싱!
-        root.updateMatrixWorld(true);
-        const allWalk = walkMeshCandidates.concat(escWalkMeshes);
-        this._bccWalkEntries = allWalk.map((mesh) => ({
-          mesh,
-          box: new THREE.Box3().setFromObject(mesh),
-        }));
-        // 인덱싱 완료 직후 실제 보도·도로 높이에 맞춰 가로수 정밀 식재 (떠있음 0%!)
-        root.add(buildStreetTrees((x, z, y) => this.sampleBccGroundY(x, z, y)));
 
         if (typeof this._syncBccMood === "function") this._syncBccMood();
         this._forceDimSync = true;
